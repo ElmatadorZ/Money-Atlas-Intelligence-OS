@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+- **`get_crowd_buzz`** (optional): daily mention counts and mood for the last 7 days from AssetFeed,
+  read-only, stdlib only, key in `ASSETFEED_API_KEY`. Missing days stay `null`.
+
 ## [2.4.0] — 2026-11-17 — The data agent
 
 - **`money_atlas_mcp/`**: a stdlib-only MCP server (JSON-RPC 2.0 over stdio) registered by the
