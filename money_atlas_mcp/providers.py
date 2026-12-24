@@ -10,7 +10,6 @@ from __future__ import annotations
 import csv
 import io
 import json
-import math
 import os
 import urllib.parse
 import urllib.request
@@ -218,11 +217,11 @@ ASSETFEED_ERRORS = {401: "the key was not accepted", 403: "the key was not accep
                     422: "no data for this asset", 429: "request limit reached, try again later"}
 
 
-def _count(value) -> Optional[float]:
+def _reading(value, top) -> Optional[float]:
     """A missing or odd value stays None: it is never turned into 0."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return value if math.isfinite(value) and value >= 0 else None
+    return value if 0 <= value <= top else None   # also drops NaN, Infinity and huge integers
 
 
 class AssetFeed:
@@ -247,11 +246,15 @@ class AssetFeed:
                 raise
             raise ProviderError(f"assetfeed: {reason}") from e
         values: Dict[str, Optional[float]] = {}
+        top = 100 if kind == "index" else 10 ** 9   # mood scale; more posts a day is not a real count
+        today = datetime.now(timezone.utc).date()
         try:
             data = json.loads(text)["data"]
             name = clean((data.get("asset") or {}).get("name") or identifier)
             for row in data["series"]:
-                values[date.fromisoformat(row["date"]).isoformat()] = _count(row["value"])
+                day = date.fromisoformat(row["date"])
+                if day <= today:
+                    values[day.isoformat()] = _reading(row["value"], top)
         except (ValueError, KeyError, TypeError, AttributeError):
             values = {}
         if not values:

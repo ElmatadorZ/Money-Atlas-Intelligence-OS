@@ -201,3 +201,25 @@ def test_the_chart_is_asked_for_by_the_identifier_the_api_knows(asset_class, typ
     queries = [urllib.parse.parse_qs(urllib.parse.urlsplit(u).query) for u, _ in calls]
     lookup = [["bitcoin"]] if asset_class == "crypto" else []
     assert [q["identifier"] for q in queries] == lookup + [[sent], [sent]]
+
+
+@pytest.mark.parametrize("bad", ["1" + "0" * 400, "1e999", "NaN", "-1", "5000000000", '"12"', "true"])
+def test_a_number_that_cannot_be_a_reading_is_null(bad):
+    def fetch(url, headers):
+        kind = "mentions" if "kind=mentions" in url else "index"
+        values = MENTIONS if kind == "mentions" else MOOD
+        return body(kind, values[:6] + ["BAD"]).replace('"BAD"', bad)
+
+    latest = AssetFeed(fetch).buzz("stock", "AAPL")["latest"]
+    assert latest["mentions"] is None and latest["mood"] is None
+
+
+def test_a_mood_above_the_scale_is_null():
+    out = AssetFeed(recorded(index=body("index", [101] * 7))).buzz("stock", "AAPL")
+    assert all(d["mood"] is None for d in out["days"])
+
+
+def test_a_day_dated_in_the_future_is_not_reported_as_the_latest():
+    later = body("mentions", MENTIONS + [999], DAYS + ["9999-12-31"])
+    out = AssetFeed(recorded(mentions=later)).buzz("stock", "AAPL")
+    assert out["as_of"] == DAYS[-1]
