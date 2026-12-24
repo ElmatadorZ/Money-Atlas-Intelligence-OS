@@ -3,7 +3,7 @@
     python3 money_atlas_mcp/server.py            # what Claude Code starts
     MONEY_ATLAS_FIXTURES=fixtures.json python3 money_atlas_mcp/server.py   # offline
 
-Tools: list_sources, get_quote, get_candles, get_macro_series, market_snapshot,
+Tools: list_sources, get_quote, get_candles, get_macro_series, get_crowd_buzz, market_snapshot,
 position_size, paper_propose_order, paper_orders. There is no tool that approves or sends
 an order: approval is `python -m money_atlas_mcp.approve`, run by a person.
 """
@@ -56,6 +56,15 @@ TOOLS = [
      "DTWEXBGS, UNRATE): latest observations with dates.",
      "inputSchema": {"type": "object", "properties": {
          "series_id": S, "limit": {"type": "integer", "default": 24}}, "required": ["series_id"]}},
+    {"name": "get_crowd_buzz", "description": "How much people post about an asset, and the mood "
+     "(0 bearish to 100 bullish), per day for the last 7 days of AssetFeed data. The data is late: "
+     "quote the date of the latest day. Weekends are often much quieter for market-traded assets. "
+     "Not a price and not a signal. Needs ASSETFEED_API_KEY.",
+     "inputSchema": {"type": "object", "properties": {
+         "asset_class": {"type": "string", "enum": ["crypto", "stock", "etf", "forex", "commodity"]},
+         "identifier": {"type": "string", "description": "crypto: coin slug or symbol (bitcoin, BTC); "
+                        "commodity: slug (gold); stock and etf: ticker (AAPL); forex: EUR-USD"}},
+         "required": ["asset_class", "identifier"]}},
     {"name": "market_snapshot", "description": "Everything a market read needs from real bars: last "
      "price, range and position in it, ATR, recent swing highs/lows, structure, measured-move "
      "projections, and whether the data is stale.",
@@ -83,6 +92,7 @@ SOURCES = {
     "mt5": "Gold, FX, CFDs from your MetaTrader 5 terminal (Windows, MetaTrader5 package): XAUUSD, EURUSD, …",
     "stooq": "Stocks, ETFs, indices, end-of-day: spy.us, aapl.us, ^spx, …",
     "fred": "US macro series from FRED: DGS10, CPIAUCSL, FEDFUNDS, UNRATE, …",
+    "assetfeed": "Daily mention counts and mood, no prices (optional, ASSETFEED_API_KEY): get_crowd_buzz",
 }
 
 
@@ -109,6 +119,8 @@ class Server:
                 self.router.candles(a["symbol"], iv, a.get("limit", 100), a.get("source")), iv)
         if name == "get_macro_series":
             return self.router.series(a["series_id"], a.get("limit", 24))
+        if name == "get_crowd_buzz":
+            return self._with_staleness(self.router.buzz(a["asset_class"], a["identifier"]))
         if name == "market_snapshot":
             iv = a.get("interval", "1d")
             c = self.router.candles(a["symbol"], iv, a.get("limit", 120), a.get("source"))

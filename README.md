@@ -339,12 +339,18 @@ Installing the plugin also registers **`money-atlas-data`**, a stdlib-only MCP s
 | `get_quote` | Latest price — Binance (crypto), MT5 (gold, FX), Stooq (stocks/indices, end-of-day) |
 | `get_candles` | OHLCV bars |
 | `get_macro_series` | FRED series (DGS10, CPIAUCSL, FEDFUNDS, UNRATE, …) |
+| `get_crowd_buzz` | Optional: daily mention counts and mood for a coin, stock, ETF, forex pair or commodity — [AssetFeed](https://assetfeed.com/market-data/api?utm_source=github&utm_medium=pr&utm_campaign=integrations&utm_content=Money-Atlas-Intelligence-OS), no prices |
 | `market_snapshot` | Range, ATR, swing highs/lows, structure, measured-move projection |
 | `position_size` | Units for a given account, risk % and stop |
 | `paper_propose_order` | A **paper** order, checked against hard limits, waiting for human approval |
 | `paper_orders` | Orders, limits, kill switch, realised P&L |
 
 Every result carries `source`, `as_of` and a `stale` flag, so the skill can cite it as given data.
+
+`get_crowd_buzz` needs your own AssetFeed key in the `ASSETFEED_API_KEY` environment variable; the
+other tools work without it. It asks for 7 days. The data is late (the latest day can be the day
+before yesterday), so read the date on each row. A `null` count or mood means no reading for that
+day, not zero. Mention counts are context about attention, not a price and not a trading signal.
 
 **Paper only, human-approved.** No tool can approve, send or execute an order. A person reviews
 and approves in a terminal:

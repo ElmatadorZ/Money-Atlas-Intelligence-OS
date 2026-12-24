@@ -13,7 +13,7 @@ import json
 import os
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Callable, Dict, List, Optional
 
 USER_AGENT = "money-atlas-mcp/0.1"
@@ -26,8 +26,10 @@ class ProviderError(Exception):
     """A provider could not answer. The message says why, for the user to read."""
 
 
-def http_get(url: str) -> str:
+def http_get(url: str, secret_headers: Optional[Dict[str, str]] = None) -> str:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    for name, value in (secret_headers or {}).items():
+        req.add_unredirected_header(name, value)   # a key never follows a redirect
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as r:  # nosec B310 - fixed https hosts
             return r.read().decode("utf-8")
@@ -208,6 +210,102 @@ class MT5:
                 "source": self.name}
 
 
+# ------------------------------------------------------------------ AssetFeed (mentions, mood)
+
+ASSET_CLASSES = ("crypto", "stock", "etf", "forex", "commodity")
+ASSETFEED_ERRORS = {401: "the key was not accepted", 403: "the key was not accepted",
+                    422: "no data for this asset", 429: "request limit reached, try again later"}
+
+
+def _reading(value, top) -> Optional[float]:
+    """A missing or odd value stays None: it is never turned into 0."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return value if 0 <= value <= top else None   # also drops NaN, Infinity and huge integers
+
+
+class AssetFeed:
+    """Daily counts of public posts about an asset, and their mood (0 bearish to 100 bullish).
+    Optional: needs the user's own key in ASSETFEED_API_KEY. No prices."""
+    name = "assetfeed"
+    url = "https://api.assetfeed.com/api/v2/get_chart_data"
+    details_url = "https://api.assetfeed.com/api/v2/get_crypto_details"
+    days = 7
+
+    def __init__(self, fetch: Callable[[str, Dict[str, str]], str] = http_get):
+        self.fetch = fetch
+
+    def _series(self, asset_class: str, identifier: str, kind: str, key: str):
+        query = urllib.parse.urlencode({"class": asset_class, "identifier": identifier,
+                                        "kind": kind, "days": self.days})
+        try:
+            text = self.fetch(f"{self.url}?{query}", {"Authorization": f"Bearer {key}"})
+        except ProviderError as e:
+            reason = ASSETFEED_ERRORS.get(getattr(e.__cause__, "code", None))
+            if reason is None:
+                raise
+            raise ProviderError(f"assetfeed: {reason}") from e
+        values: Dict[str, Optional[float]] = {}
+        top = 100 if kind == "index" else 10 ** 9   # mood scale; more posts a day is not a real count
+        today = datetime.now(timezone.utc).date()
+        try:
+            data = json.loads(text)["data"]
+            name = clean((data.get("asset") or {}).get("name") or identifier)
+            for row in data["series"]:
+                day = date.fromisoformat(row["date"])
+                if day <= today:
+                    values[day.isoformat()] = _reading(row["value"], top)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            values = {}
+        if not values:
+            raise ProviderError(f"assetfeed: no data for {identifier} (unexpected response)")
+        return name, values
+
+    def _symbol(self, coin: str, key: str) -> str:
+        """get_crypto_details finds the coin; get_chart_data takes the symbol it returns."""
+        query = urllib.parse.urlencode({"identifier": coin})
+        try:
+            text = self.fetch(f"{self.details_url}?{query}", {"Authorization": f"Bearer {key}"})
+        except ProviderError as e:
+            reason = ASSETFEED_ERRORS.get(getattr(e.__cause__, "code", None))
+            if reason is None:
+                raise
+            raise ProviderError(f"assetfeed: {reason}") from e
+        try:
+            return check_symbol(json.loads(text)["data"]["symbol"])
+        except (ValueError, KeyError, TypeError, ProviderError):
+            raise ProviderError(f"assetfeed: no data for {coin} (unexpected response)") from None
+
+    def buzz(self, asset_class: str, identifier: str) -> Dict:
+        if asset_class not in ASSET_CLASSES:
+            raise ProviderError(f"asset_class must be one of {', '.join(ASSET_CLASSES)}")
+        check_symbol(identifier)
+        key = os.environ.get("ASSETFEED_API_KEY", "").strip()
+        if not key:
+            raise ProviderError("set ASSETFEED_API_KEY to use get_crowd_buzz; "
+                                "the other tools work without it")
+        if asset_class == "crypto":
+            identifier = self._symbol(identifier, key)
+        elif asset_class == "commodity":
+            identifier = identifier.lower()
+        elif asset_class == "forex":
+            identifier = identifier.upper().replace("/", "-")
+        name, mentions = self._series(asset_class, identifier, "mentions", key)
+        note = "null means no reading for that day (too few posts to tell, or not in yet), not zero"
+        try:
+            mood = self._series(asset_class, identifier, "index", key)[1]
+        except ProviderError as e:
+            if str(e) != f"assetfeed: {ASSETFEED_ERRORS[422]}":
+                raise
+            mood = {}
+            note += "; no mood data for this asset"
+        days = [{"date": d, "weekday": date.fromisoformat(d).strftime("%A"),
+                 "mentions": mentions[d], "mood": mood.get(d)} for d in sorted(mentions)]
+        return {"asset_class": asset_class, "identifier": identifier, "name": name,
+                "latest": days[-1], "days": days, "as_of": days[-1]["date"],
+                "source": self.name, "note": note}
+
+
 # ------------------------------------------------------------------ fixtures (offline / tests)
 
 class Fixtures:
@@ -236,6 +334,9 @@ class Fixtures:
         c = self._get("candles", symbol)
         c["bars"] = c["bars"][-int(limit):]
         return c
+
+    def buzz(self, asset_class: str, identifier: str) -> Dict:
+        return self._get("buzz", f"{asset_class}/{identifier}")
 
     def series(self, series_id: str, limit: int = 24) -> Dict:
         limit = check_limit(limit)
@@ -278,9 +379,10 @@ class Router:
             fx = os.environ.get("MONEY_ATLAS_FIXTURES")
             if fx:
                 f = Fixtures(fx)
-                providers = {"binance": f, "stooq": f, "fred": f, "mt5": f}
+                providers = {"binance": f, "stooq": f, "fred": f, "mt5": f, "assetfeed": f}
             else:
-                providers = {"binance": Binance(), "stooq": Stooq(), "fred": Fred(), "mt5": MT5()}
+                providers = {"binance": Binance(), "stooq": Stooq(), "fred": Fred(), "mt5": MT5(),
+                             "assetfeed": AssetFeed()}
         self.providers = providers
 
     def get(self, source: Optional[str], symbol: str):
@@ -298,6 +400,9 @@ class Router:
     def candles(self, symbol: str, interval: str = "1d", limit: int = 100,
                 source: Optional[str] = None) -> Dict:
         return self.get(source, symbol).candles(symbol, interval, limit)
+
+    def buzz(self, asset_class: str, identifier: str) -> Dict:
+        return self.providers["assetfeed"].buzz(asset_class, identifier)
 
     def series(self, series_id: str, limit: int = 24) -> Dict:
         if not isinstance(series_id, str) or not 1 <= len(series_id) <= 30 or not series_id.replace("_", "").isalnum():
