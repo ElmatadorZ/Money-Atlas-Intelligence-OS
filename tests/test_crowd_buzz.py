@@ -184,7 +184,7 @@ def test_offline_fixtures_mode_never_goes_to_the_network(monkeypatch, tmp_path):
     assert result["isError"] is True and "fixtures" in result["content"][0]["text"]
 
 
-@pytest.mark.parametrize("asset_class,typed,sent", [("crypto", "BTC", "bitcoin"),
+@pytest.mark.parametrize("asset_class,typed,sent", [("crypto", "bitcoin", "BTC"),
                                                     ("commodity", "GOLD", "gold"),
                                                     ("forex", "eur/usd", "EUR-USD")])
 def test_the_chart_is_asked_for_by_the_identifier_the_api_knows(asset_class, typed, sent):
@@ -194,10 +194,10 @@ def test_the_chart_is_asked_for_by_the_identifier_the_api_knows(asset_class, typ
     def fetch(url, headers):
         if "/get_crypto_details?" in url:
             calls.append((url, headers))
-            return json.dumps({"success": True, "data": {"symbol": "BTC", "slug": "bitcoin"}})
+            return json.dumps({"success": True, "data": {"symbol": "BTC", "name": "Bitcoin"}})
         return chart(url, headers)
 
     AssetFeed(fetch).buzz(asset_class, typed)
     queries = [urllib.parse.parse_qs(urllib.parse.urlsplit(u).query) for u, _ in calls]
-    lookup = [["BTC"]] if asset_class == "crypto" else []
+    lookup = [["bitcoin"]] if asset_class == "crypto" else []
     assert [q["identifier"] for q in queries] == lookup + [[sent], [sent]]

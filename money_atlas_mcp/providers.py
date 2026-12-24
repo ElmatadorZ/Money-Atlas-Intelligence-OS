@@ -258,8 +258,8 @@ class AssetFeed:
             raise ProviderError(f"assetfeed: no data for {identifier} (unexpected response)")
         return name, values
 
-    def _slug(self, coin: str, key: str) -> str:
-        """get_chart_data takes a coin's slug; get_crypto_details also accepts its symbol."""
+    def _symbol(self, coin: str, key: str) -> str:
+        """get_crypto_details finds the coin; get_chart_data takes the symbol it returns."""
         query = urllib.parse.urlencode({"identifier": coin})
         try:
             text = self.fetch(f"{self.details_url}?{query}", {"Authorization": f"Bearer {key}"})
@@ -269,7 +269,7 @@ class AssetFeed:
                 raise
             raise ProviderError(f"assetfeed: {reason}") from e
         try:
-            return check_symbol(json.loads(text)["data"]["slug"])
+            return check_symbol(json.loads(text)["data"]["symbol"])
         except (ValueError, KeyError, TypeError, ProviderError):
             raise ProviderError(f"assetfeed: no data for {coin} (unexpected response)") from None
 
@@ -282,7 +282,7 @@ class AssetFeed:
             raise ProviderError("set ASSETFEED_API_KEY to use get_crowd_buzz; "
                                 "the other tools work without it")
         if asset_class == "crypto":
-            identifier = self._slug(identifier, key)
+            identifier = self._symbol(identifier, key)
         elif asset_class == "commodity":
             identifier = identifier.lower()
         elif asset_class == "forex":
